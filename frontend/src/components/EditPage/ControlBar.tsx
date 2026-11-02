@@ -169,7 +169,7 @@ const ControlBar = ({
       }
       const currentColorMap = profileColorMap(highlightColorProfile);
       const response = await axios.post(
-        `${backendUrl}/api/profile/save?userID=${currentUser?.userID}`,
+        `${backendUrl}/api/profile/save`,
         { items: localProfile },
       );
       setForceRenderProfile(!forceRenderProfile);

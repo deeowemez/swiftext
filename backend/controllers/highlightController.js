@@ -3,9 +3,10 @@ const pool = require("../db/psql");
 const getHighlights = async (req, res) => {
   const filePath = req.query.filePath;
   try {
+    // Only highlights on a file the caller owns.
     const result = await pool.query(
-      "SELECT highlights FROM highlights WHERE filepath = $1",
-      [filePath],
+      "SELECT h.highlights FROM highlights h JOIN files f ON f.id = h.file_id WHERE h.filepath = $1 AND f.userID = $2",
+      [filePath, req.userID],
     );
 
     if (result.rows.length === 0) {
@@ -35,10 +36,10 @@ const saveHighlights = async (req, res) => {
   }
 
   try {
-    // Fetch the file ID from the `files` table using the `filePath`.
+    // Fetch the file ID from the `files` table using the `filePath`, scoped to the caller.
     const fileQuery = await pool.query(
-      "SELECT id FROM files WHERE filepath = $1",
-      [filePath],
+      "SELECT id FROM files WHERE filepath = $1 AND userID = $2",
+      [filePath, req.userID],
     );
 
     if (fileQuery.rows.length === 0) {

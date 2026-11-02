@@ -1,16 +1,12 @@
 const express = require("express");
-const {
-  verifyToken,
-  insertDefaultProfile,
-  register,
-  login,
-} = require("../controllers/authController");
+const { register, login } = require("../controllers/authController");
+const requireAuth = require("../middleware/requireAuth");
 const router = express.Router();
 const passport = require("passport");
 
-router.post("/register", register);
-router.post("/verifyToken", verifyToken);
-router.post("/insertProfile/:useruid", insertDefaultProfile);
+// /verifyToken and /insertProfile/:useruid were removed: the first never worked as a
+// route, and the second let anyone reset any user's colour profiles without signing in.
+router.post("/register", requireAuth, register);
 router.post("/login", login);
 // router.get('/profile', authenticate, (req, res) => {
 //     res.status(200).send(`Welcome ${req.user.username}`);

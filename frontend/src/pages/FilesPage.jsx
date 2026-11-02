@@ -37,7 +37,7 @@ const FilesPage = ({ user, setUser }) => {
         try {
           console.log("filespage userid: ", storedUser.uid);
           const response = await axios.get(
-            `${backendUrl}/api/files?userID=${storedUser.uid}`,
+            `${backendUrl}/api/files`,
           );
           console.log("response data: ", response.data);
           setFiles(response.data);
@@ -124,7 +124,7 @@ const FilesPage = ({ user, setUser }) => {
 
     try {
       const response = await axios.post(
-        `${backendUrl}/api/files/upload?userID=${user.uid}`,
+        `${backendUrl}/api/files/upload`,
         formData,
         {
           headers: {
@@ -135,7 +135,7 @@ const FilesPage = ({ user, setUser }) => {
 
       // Fetch updated files list after successful upload
       const updatedFiles = await axios.get(
-        `${backendUrl}/api/files?userID=${user.uid}`,
+        `${backendUrl}/api/files`,
       );
       console.log("updatedFiles.data: ", updatedFiles.data);
       setFiles(updatedFiles.data); // Update files state to trigger re-render
@@ -152,7 +152,7 @@ const FilesPage = ({ user, setUser }) => {
       console.log("File deleted successfully:", response.data);
 
       const updatedFiles = await axios.get(
-        `${backendUrl}/api/files?userID=${user.uid}`,
+        `${backendUrl}/api/files`,
       );
       console.log("updatedFiles.data: ", updatedFiles.data);
       setFiles(updatedFiles.data); // Update files state to trigger re-render

@@ -1,5 +1,6 @@
 import { Page } from "playwright";
 import { test, expect } from "@playwright/test";
+import { requireEnv } from "./env";
 
 class Header {
   page: Page;
@@ -36,7 +37,7 @@ class Header {
   }
 
   async checkSampleNameVisibility() {
-    await expect(this.page.getByText("Hi, monochrome!")).toBeVisible();
+    await expect(this.page.getByText(`Hi, ${requireEnv("E2E_USERNAME")}!`)).toBeVisible();
   }
 
   async clickLogOutButton() {

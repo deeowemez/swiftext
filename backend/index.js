@@ -1,35 +1,37 @@
 const express = require("express");
 const cors = require("cors");
-const path = require("path");
-const multer = require("multer");
 require("dotenv").config();
 
 const fileRoutes = require("./routes/fileRoutes");
 const highlightRoutes = require("./routes/highlightRoutes");
 const profileRoutes = require("./routes/profileRoutes");
 const authRoutes = require("./routes/authRoutes");
+const requireAuth = require("./middleware/requireAuth");
 
 const app = express();
 
 // Middleware
-const allowedOrigins = [
-  "http://swiftext-static.s3-website-ap-southeast-1.amazonaws.com",
-  "http://localhost:5173",
-];
+// Only these origins may call the API. Set CORS_ORIGINS to a comma-separated list in
+// production; it defaults to the local Vite dev server.
+const allowedOrigins = (process.env.CORS_ORIGINS || "http://localhost:5173")
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
 
 app.use(
   cors({
-    // origin: (origin, callback) => {
-    //     if (!origin || allowedOrigins.includes(origin)) {
-    //         callback(null, true);
-    //     } else {
-    //         callback(new Error('Not allowed by CORS'));
-    //     }
-    // },
-    origin: "*",
-    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"], // Ensure OPTIONS is allowed
-    allowedHeaders: ["Content-Type", "Authorization"], // Allow specific headers
-    exposedHeaders: ["Content-Disposition"], // Allow specific headers to be exposed
+    origin: (origin, callback) => {
+      // Requests without an Origin header (curl, health checks) are not browser
+      // cross-origin requests, so CORS does not apply to them.
+      if (!origin || allowedOrigins.includes(origin)) {
+        callback(null, true);
+      } else {
+        callback(null, false);
+      }
+    },
+    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
+    exposedHeaders: ["Content-Disposition"],
   }),
 );
 
@@ -37,30 +39,17 @@ app.use(express.json());
 // app.use(passport.initialize());
 // app.use(passport.session());
 
-// Use Routes
+// Use Routes. Everything except sign-up and login needs a verified Firebase ID token.
+// Uploaded files are not served statically: they are only reachable through the
+// authenticated /api/files endpoints, which check ownership.
 app.use("/api/auth", authRoutes);
-app.use("/api/files", fileRoutes);
-app.use("/api/highlights", highlightRoutes);
-app.use("/api/profile", profileRoutes);
-
-// Serve static files from the directories
-app.use("/uploads", express.static(path.join(__dirname, "uploads")));
-app.use("/wordToPdf", express.static(path.join(__dirname, "wordToPdf")));
+app.use("/api/files", requireAuth, fileRoutes);
+app.use("/api/highlights", requireAuth, highlightRoutes);
+app.use("/api/profile", requireAuth, profileRoutes);
 
 // Health check route
 app.get("/health", (req, res) => {
   res.status(200).send("Healthy");
-});
-
-// Handle preflight requests (OPTIONS)
-app.options("*", (req, res) => {
-  const origin = req.headers.origin;
-  if (allowedOrigins.includes(origin)) {
-    res.header("Access-Control-Allow-Origin", origin);
-  }
-  res.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-  res.header("Access-Control-Allow-Headers", "Content-Type, Authorization");
-  res.status(200).end();
 });
 
 // Add a root route for testing

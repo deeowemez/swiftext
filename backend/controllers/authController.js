@@ -8,20 +8,17 @@ const {
   defaultProfile,
 } = require("../db/dynamo");
 const crypto = require("crypto");
-const admin = require("firebase-admin");
-const serviceAccount = require("../firebase-service-account.json");
-
-admin.initializeApp({
-  credential: admin.credential.cert(serviceAccount),
-});
+const admin = require("../firebaseAdmin");
 
 // const generateUserID = () => {
 //     return crypto.randomBytes(8).toString('hex');
 // };
 
-// Register a new user
+// Register a new user. Runs behind requireAuth: the Firebase account already exists,
+// and its uid comes from the verified token, not from the request body.
 const register = async (req, res) => {
-  const { userID, username, email, password } = req.body;
+  const userID = req.userID;
+  const { username, email, password } = req.body;
   // console.log('req.body: ', req.body);
 
   try {
@@ -42,7 +39,6 @@ const register = async (req, res) => {
         userID: newUser.userID,
         username: newUser.username,
         email: newUser.email,
-        password: newUser.password,
       });
   } catch (err) {
     console.error(err);

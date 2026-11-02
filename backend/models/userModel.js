@@ -5,7 +5,7 @@ const bcrypt = require("bcryptjs");
 const createUser = async (userID, username, email, password) => {
   const hashedPassword = await bcrypt.hash(password, 10);
   const result = await pool.query(
-    "INSERT INTO users (userID, username, email, password) VALUES ($1, $2, $3, $4) RETURNING userID, username, email, password",
+    "INSERT INTO users (userID, username, email, password) VALUES ($1, $2, $3, $4) RETURNING userID, username, email",
     [userID, username, email, hashedPassword],
   );
   return result.rows[0]; // Return user data (without password)

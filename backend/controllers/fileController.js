@@ -1,16 +1,21 @@
-const { exec } = require("child_process");
+const { execFile } = require("child_process");
 const fs = require("fs");
-const multer = require("multer");
 const path = require("path");
-const { Pool } = require("pg");
-const libre = require("libreoffice-convert");
-libre.convertAsync = require("util").promisify(libre.convert);
 const pool = require("../db/psql"); // Importing database pool
 
-// Logging middleware
+// Every handler here runs behind requireAuth, so req.userID is the verified Firebase uid.
+
+// Uploads are stored under a name the server generates (Date.now() + extension, see
+// fileRoutes.js). Anything else in a request is rejected before it reaches the disk.
+const STORED_PDF_NAME = /^[0-9]+\.pdf$/;
+
+// The client-supplied original filename ends up in a download name and a header, so
+// keep it to safe characters.
+const safeName = (name) =>
+  path.basename(name || "file").replace(/[^A-Za-z0-9._ -]/g, "_");
+
 const uploadFile = async (req, res) => {
-  const { userID } = req.query;
-  // console.log('req body upload: ', req);
+  const userID = req.userID;
   if (!req.file) {
     return res.status(400).send("No file uploaded.");
   }
@@ -33,14 +38,11 @@ const uploadFile = async (req, res) => {
 };
 
 const getAllFiles = async (req, res) => {
-  const { userID } = req.query;
-  if (!userID) {
-    return res.status(400).json({ message: "User ID is required" });
-  }
   try {
-    const result = await pool.query("SELECT * FROM files WHERE userID = $1", [
-      userID,
-    ]);
+    const result = await pool.query(
+      "SELECT id, userID, filename, filepath, last_modified, tag FROM files WHERE userID = $1",
+      [req.userID],
+    );
     res.status(200).json(result.rows);
   } catch (error) {
     res.status(500).json({ error: "Database query failed" });
@@ -49,25 +51,18 @@ const getAllFiles = async (req, res) => {
 
 const deleteFile = async (req, res) => {
   const fileId = req.params.id;
-  // console.log('fileID: ', fileId);
   try {
+    // Scoped to the caller: another user's file id behaves as if it doesn't exist.
     const result = await pool.query(
-      "SELECT filepath FROM files WHERE id = $1",
-      [fileId],
+      "DELETE FROM files WHERE id = $1 AND userID = $2 RETURNING filepath",
+      [fileId, req.userID],
     );
-    // console.log('result: ', result);
 
     if (result.rows.length === 0) {
       return res.status(404).send(`File with ID ${fileId} not found`);
     }
 
     const filePath = result.rows[0].filepath;
-    await pool.query("DELETE FROM files WHERE id = $1", [fileId]);
-
-    // const parentPath = path.dirname(__dirname);
-    // const fullFilePath = path.join(parentPath, filePath);
-    // console.log('fullFilePath: ', fullFilePath);
-    console.log("delete file filepath: ", filePath);
     fs.unlink(filePath, (err) => {
       if (err) {
         return res.status(500).send(`Error deleting file: ${err.message}`);
@@ -81,25 +76,47 @@ const deleteFile = async (req, res) => {
 };
 
 const editFile = async (req, res) => {
-  const filePath = req.query.filePath;
+  const fileName = req.query.filePath;
 
-  // Ensure the file path is valid and exists on the server
-  const parentPath = path.dirname(__dirname);
-  const storagePath = process.env.STORAGE_PATH;
-  const fullFilePath = path.join(parentPath, storagePath, "uploads", filePath); // dev
-  // const fullFilePath = path.join(storagePath, "uploads", filePath); // prod
-  console.log("parentpath: ", parentPath);
-  console.log("storagePath: ", storagePath);
-  console.log("fullFilePath: ", fullFilePath);
+  // Only a bare stored name such as "1733913722819.pdf": no directories, no "..".
+  if (typeof fileName !== "string" || !STORED_PDF_NAME.test(fileName)) {
+    return res.status(400).send("Invalid file name");
+  }
 
-  // Send the file or an error response
-  console.log("edit file filepath: ", fullFilePath);
-  res.sendFile(fullFilePath, (err) => {
-    if (err) {
-      console.error("Error sending file:", err);
-      res.status(404).send("File not found");
+  try {
+    // The name must belong to one of the caller's own files. It is digits and ".pdf"
+    // only, so it is safe inside the LIKE pattern.
+    const owned = await pool.query(
+      "SELECT 1 FROM files WHERE userID = $1 AND (filepath = $2 OR filepath LIKE $3)",
+      [req.userID, fileName, `%/${fileName}`],
+    );
+    if (owned.rows.length === 0) {
+      return res.status(404).send("File not found");
     }
-  });
+
+    const parentPath = path.dirname(__dirname);
+    const uploadsDir = path.resolve(
+      parentPath,
+      process.env.STORAGE_PATH,
+      "uploads",
+    );
+    const fullFilePath = path.resolve(uploadsDir, fileName);
+
+    // Belt and braces: the resolved path must still be inside the uploads folder.
+    if (!fullFilePath.startsWith(uploadsDir + path.sep)) {
+      return res.status(400).send("Invalid file name");
+    }
+
+    res.sendFile(fullFilePath, (err) => {
+      if (err) {
+        console.error("Error sending file:", err);
+        res.status(404).send("File not found");
+      }
+    });
+  } catch (err) {
+    console.error("Error looking up file:", err);
+    res.status(500).send("Error fetching file");
+  }
 };
 
 const convertToPdf = async (req, res) => {
@@ -110,10 +127,10 @@ const convertToPdf = async (req, res) => {
   }
 
   try {
-    // Retrieve file path from database
+    // Retrieve file path from database, only if the caller owns it
     const result = await pool.query(
-      "SELECT filepath, filename FROM files WHERE id = $1",
-      [fileId],
+      "SELECT filepath, filename FROM files WHERE id = $1 AND userID = $2",
+      [fileId, req.userID],
     );
 
     if (result.rows.length === 0) {
@@ -121,86 +138,94 @@ const convertToPdf = async (req, res) => {
     }
 
     const filePathExt = result.rows[0].filepath;
-    const filename = result.rows[0].filename;
-    const storagePath = process.env.STORAGE_PATH; // prod
+    const filename = safeName(result.rows[0].filename);
+    const storagePath = process.env.STORAGE_PATH;
 
-    const fileNumber = path.join(path.basename(filePathExt, ".docx")); //1733913722819
-    const parentPath = path.dirname(__dirname); // dev
-    const absoluteInputPath = path.join(parentPath, filePathExt); // dev
-    // const absoluteInputPath = filePathExt; // prod
+    const fileNumber = path.basename(filePathExt, ".docx"); //1733913722819
+    const parentPath = path.dirname(__dirname);
+    const absoluteInputPath = path.join(parentPath, filePathExt);
     const pdfName = `${fileNumber}_${filename}.pdf`;
-    const outputPath = path.join(parentPath, storagePath, "wordToPdf", pdfName); // dev
-    // const outputPath = path.join(storagePath, 'wordToPdf', pdfName); // prod
-    // const outputPath = path.join('wordToPdf', pdfName);
-    console.log("input filepath: ", absoluteInputPath);
-    console.log("output filepath: ", outputPath);
+    const outputDir = path.join(parentPath, storagePath, "wordToPdf");
+    const outputPath = path.join(outputDir, pdfName);
 
     // Ensure the file exists
     if (!fs.existsSync(absoluteInputPath)) {
       return res.status(404).send("Input file not found");
     }
 
-    const command = `libreoffice --headless --convert-to pdf "${absoluteInputPath}" --outdir "${path.dirname(outputPath)}" && mv "${path.join(path.dirname(outputPath), `${fileNumber}.pdf`)}" "${outputPath}"`;
-
-    // console.log('command: ', command);
-
-    exec(command, (error, stdout, stderr) => {
-      if (error) {
-        console.error(`Error converting file: ${error.message}`);
-        return res.status(500).send("Error converting file");
-      }
-
-      if (stderr) {
-        console.error(`stderr: ${stderr}`);
-        return res.status(500).send("Error during conversion");
-      }
-
-      // Set the Content-Disposition header for download
-      res.setHeader("Content-Disposition", `attachment; filename="${pdfName}"`);
-      res.setHeader("Content-Type", "application/pdf");
-      res.setHeader("Access-Control-Allow-Origin", "*");
-      res.header(
-        "Access-Control-Allow-Methods",
-        "GET, POST, PUT, DELETE, OPTIONS",
-      );
-      res.header("Access-Control-Allow-Headers", "Content-Type, Authorization");
-
-      // Send the file
-      res.sendFile(outputPath, async (err) => {
-        if (err) {
-          console.error("Error sending file:", err);
-          res.status(500).send("Error sending the file");
-        } else {
-          try {
-            // Delete the database record
-            await pool.query("DELETE FROM files WHERE id = $1", [fileId]);
-
-            // Delete the Word file
-            fs.unlink(absoluteInputPath, (unlinkErr) => {
-              if (unlinkErr) {
-                console.error("Error deleting Word file:", unlinkErr);
-              } else {
-                console.log(
-                  "Word file deleted successfully:",
-                  absoluteInputPath,
-                );
-              }
-            });
-
-            // Delete the PDF file
-            fs.unlink(outputPath, (unlinkErr) => {
-              if (unlinkErr) {
-                console.error("Error deleting PDF file:", unlinkErr);
-              } else {
-                console.log("PDF file deleted successfully:", outputPath);
-              }
-            });
-          } catch (dbErr) {
-            console.error("Error deleting database record:", dbErr);
-          }
+    // execFile passes each argument straight to LibreOffice with no shell, so nothing
+    // in a path or filename can be run as a command.
+    execFile(
+      "libreoffice",
+      [
+        "--headless",
+        "--convert-to",
+        "pdf",
+        absoluteInputPath,
+        "--outdir",
+        outputDir,
+      ],
+      async (error, stdout, stderr) => {
+        if (error) {
+          console.error(`Error converting file: ${error.message}`);
+          return res.status(500).send("Error converting file");
         }
-      });
-    });
+
+        if (stderr) {
+          console.error(`stderr: ${stderr}`);
+          return res.status(500).send("Error during conversion");
+        }
+
+        try {
+          await fs.promises.rename(
+            path.join(outputDir, `${fileNumber}.pdf`),
+            outputPath,
+          );
+        } catch (renameErr) {
+          console.error("Error renaming converted file:", renameErr);
+          return res.status(500).send("Error converting file");
+        }
+
+        // Set the Content-Disposition header for download
+        res.setHeader(
+          "Content-Disposition",
+          `attachment; filename="${pdfName}"`,
+        );
+        res.setHeader("Content-Type", "application/pdf");
+
+        // Send the file
+        res.sendFile(outputPath, async (err) => {
+          if (err) {
+            console.error("Error sending file:", err);
+            res.status(500).send("Error sending the file");
+          } else {
+            try {
+              // Delete the database record
+              await pool.query(
+                "DELETE FROM files WHERE id = $1 AND userID = $2",
+                [fileId, req.userID],
+              );
+
+              // Delete the Word file
+              fs.unlink(absoluteInputPath, (unlinkErr) => {
+                if (unlinkErr) {
+                  console.error("Error deleting Word file:", unlinkErr);
+                }
+              });
+
+              // Delete the PDF file
+              fs.unlink(outputPath, (unlinkErr) => {
+                if (unlinkErr) {
+                  console.error("Error deleting PDF file:", unlinkErr);
+                }
+              });
+            } catch (dbErr) {
+              console.error("Error deleting database record:", dbErr);
+            }
+          }
+        });
+      },
+    );
   } catch (err) {
     console.error("Error fetching file details or converting file:", err);
     res.status(500).send("Error processing the request");

@@ -248,7 +248,7 @@ const ConfigBar: React.FC<ConfigBarProps> = ({
       console.log("docfile", docFile);
       formData.append("file", docFile, "pdf-export.docx");
       const responseUpload = await axios.post(
-        `${backendUrl}/api/files/upload?userID=${storedUser.userID}`,
+        `${backendUrl}/api/files/upload`,
         formData,
         {
           headers: {

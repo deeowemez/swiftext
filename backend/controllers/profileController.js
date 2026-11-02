@@ -3,8 +3,9 @@ const {
   updateHighlightColorProfiles,
 } = require("../db/dynamo");
 
+// Profiles are always the caller's own: the user comes from the verified token.
 const getProfile = async (req, res) => {
-  const userID = req.params.id;
+  const userID = req.userID;
 
   try {
     const response = await getHighlightProfile(userID);
@@ -22,7 +23,7 @@ const getProfile = async (req, res) => {
 };
 
 const saveProfile = async (req, res) => {
-  const { userID } = req.query;
+  const userID = req.userID;
   const items = req.body.items;
   if (!items || !Array.isArray(items)) {
     return res.status(400).json({ error: "Invalid items format" });
