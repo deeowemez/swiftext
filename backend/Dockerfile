@@ -1,4 +1,4 @@
-FROM node:22-slim
+FROM node:26-slim
 
 # LibreOffice Writer converts .docx to PDF; the fonts keep the output readable.
 RUN apt-get update -y && \
