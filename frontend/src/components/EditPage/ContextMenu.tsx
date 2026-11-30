@@ -1,95 +1,76 @@
-import React from "react";
 import "../../styles/ContextMenu.css";
+import type { Profile } from "../../lib/types";
 
-export interface HighlightColorProfileProps {
-  userID: { S: string };
-  highlightColorProfile: { S: string };
-  configColor: { S: string };
-  configID: { S: string };
-  color: { S: string };
-  background: { S: string };
-  font: { S: string };
-  bold: { BOOL: boolean };
-  italic: { BOOL: boolean };
-  underline: { BOOL: boolean };
-  strike: { BOOL: boolean };
-  header: { N: number };
-  list: { S: string };
-  script: { S: string };
-  indent: { N: number };
-  align: { S: string };
-  size: { S: string };
-}
+export type ContextMenuProps =
+  | {
+      menuType: "context-menu";
+      xPos: number;
+      yPos: number;
+      editComment: () => void;
+      deleteHighlight: () => void;
+    }
+  | {
+      menuType: "viewport-menu";
+      xPos: number;
+      yPos: number;
+      profiles: Profile[];
+      selectedConfigID: string;
+      onSelectProfile: (profile: Profile) => void;
+    };
 
-export interface ContextMenuProps {
-  xPos: any;
-  yPos: any;
-  menuType: "context-menu" | "viewport-menu";
-  editComment?: () => void;
-  deleteHighlight?: () => void;
-  listHighlightColorProfile?: HighlightColorProfileProps[];
-  setHighlightColor?: (hiColor: string) => void;
-  setConfigID?: (configID: string) => void;
-}
+const ContextMenu = (props: ContextMenuProps) => {
+  const style = { top: props.yPos + 2, left: props.xPos + 2 };
 
-const ContextMenu = ({
-  xPos,
-  yPos,
-  menuType,
-  editComment,
-  deleteHighlight,
-  listHighlightColorProfile,
-  setHighlightColor,
-  setConfigID,
-}: ContextMenuProps) => {
-  if (menuType === "context-menu") {
+  if (props.menuType === "context-menu") {
     return (
-      <div
-        className="context-menu font-sserif"
-        style={{ top: yPos + 2, left: xPos + 2 }}
-      >
-        {editComment && <button onClick={editComment}>Edit Comment</button>}
-        {deleteHighlight && <button onClick={deleteHighlight}>Delete</button>}
-      </div>
-    );
-  } else if (menuType === "viewport-menu") {
-    return (
-      <div
-        className="viewport-menu font-sserif cursor-pointer"
-        style={{ top: yPos + 2, left: xPos + 2 }}
-      >
-        {listHighlightColorProfile && listHighlightColorProfile.length > 0 ? (
-          <div
-            className="flex gap-2 p-1 w-40 max-w-xs overflow-x-scroll 
-           [&::-webkit-scrollbar]:h-2
-            [&::-webkit-scrollbar-track]:rounded-full
-            [&::-webkit-scrollbar-track]:bg-gray-100
-            [&::-webkit-scrollbar-thumb]:rounded-full
-            [&::-webkit-scrollbar-thumb]:bg-gray-300
-            "
-          >
-            {listHighlightColorProfile.map((profile, index) => (
-              <div
-                key={index}
-                className="w-5 h-5 rounded-full flex-shrink-0"
-                style={{ backgroundColor: profile.configColor.S }}
-                onClick={() => {
-                  if (setHighlightColor) {
-                    setHighlightColor(profile.configColor.S);
-                  }
-                  if (setConfigID) {
-                    setConfigID(profile.configID.S);
-                  }
-                }}
-              />
-            ))}
-          </div>
-        ) : (
-          <p>No profile selected</p>
-        )}
+      <div role="menu" className="context-menu font-sserif" style={style}>
+        <button role="menuitem" type="button" onClick={props.editComment}>
+          Edit comment
+        </button>
+        <button role="menuitem" type="button" onClick={props.deleteHighlight}>
+          Delete
+        </button>
       </div>
     );
   }
+
+  return (
+    <div
+      role="menu"
+      aria-label="Highlight colour"
+      className="viewport-menu font-sserif"
+      style={style}
+    >
+      {props.profiles.length > 0 ? (
+        <div className="flex max-w-xs flex-col gap-1 p-1">
+          {props.profiles.map((profile, index) => {
+            const selected = profile.configID === props.selectedConfigID;
+            return (
+              <button
+                key={profile.configID}
+                role="menuitemradio"
+                aria-checked={selected}
+                type="button"
+                onClick={() => props.onSelectProfile(profile)}
+                className={`flex items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-[#FFE7D4] ${selected ? "bg-[#FFE7D4]" : ""}`}
+              >
+                <span
+                  className={`h-5 w-5 shrink-0 rounded-full ${selected ? "ring-2 ring-[#2c3e50] ring-offset-1" : ""}`}
+                  style={{ backgroundColor: profile.configColor }}
+                />
+                <span className="truncate">
+                  {profile.label || profile.configColor.toUpperCase()}
+                </span>
+                {index < 9 && <kbd className="ml-auto text-xs text-gray-400">{index + 1}</kbd>}
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <p className="p-2 text-sm">No colours yet. Add some in Colour profiles.</p>
+      )}
+    </div>
+  );
 };
 
 export default ContextMenu;

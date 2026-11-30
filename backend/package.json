@@ -3,26 +3,35 @@
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "start": "node index.js"
+    "start": "node index.js",
+    "migrate": "node db/migrate.js",
+    "test": "vitest run",
+    "dynamo:create-table": "node scripts/create-dynamo-table.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "description": "",
+  "description": "SwiftText API",
   "dependencies": {
-    "@aws-sdk/util-dynamodb": "^3.687.0",
-    "bcryptjs": "^2.4.3",
-    "cors": "^2.8.5",
-    "dotenv": "^16.4.7",
-    "express": "^4.21.1",
-    "firebase-admin": "^13.1.0",
-    "jsonwebtoken": "^9.0.2",
-    "libreoffice-convert": "^1.6.0",
-    "multer": "^1.4.5-lts.1",
-    "passport": "^0.7.0",
-    "passport-google-oauth20": "^2.0.0",
-    "pg": "^8.13.0",
-    "uuid": "^11.0.3"
+    "@aws-sdk/client-dynamodb": "^3.1180.0",
+    "@aws-sdk/lib-dynamodb": "^3.1180.0",
+    "cors": "^2.8.6",
+    "dotenv": "^16.6.1",
+    "express": "^4.22.3",
+    "express-rate-limit": "^8.7.5",
+    "firebase-admin": "^14.5.1",
+    "helmet": "^8.3.0",
+    "multer": "^2.5.0",
+    "pdf-lib": "^1.17.1",
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "aws-sdk-client-mock": "^4.1.0",
+    "supertest": "^7.3.2",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

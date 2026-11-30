@@ -5,7 +5,10 @@ node_modules
 files/
 uploads/
 wordToPdf/
+coverage/
 
 dynamo-data
 postgres-data
 firebase-service-account.json
+*service-account*.json
+*.pem

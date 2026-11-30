@@ -1,15 +1,19 @@
 {
   "compilerOptions": {
-    "target": "esnext",
-    "module": "esnext",
-    "lib": ["dom", "esnext"],
-    "jsx": "react-jsx", // Set this if you're using React
-    "esModuleInterop": true, // Allows default imports of commonjs modules
-    "strict": true, // Enables strict mode (recommended)
-    "moduleResolution": "node", // Enables TypeScript to find modules like Node.js
-    "resolveJsonModule": true // Enables JSON imports
+    "target": "ES2022",
+    "module": "ESNext",
+    "lib": ["DOM", "DOM.Iterable", "ES2022"],
+    "jsx": "react-jsx",
+    "moduleResolution": "bundler",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "esModuleInterop": true,
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "types": ["vite/client"]
   },
-  "include": [
-    "src/**/*" // Ensures that TypeScript includes all files in src/
-  ]
+  "include": ["src"]
 }

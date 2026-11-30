@@ -1,33 +1,20 @@
 {
   "name": "swiftext",
+  "private": true,
   "version": "1.0.0",
-  "description": "# SWIFTEXT",
-  "main": "index.js",
-  "directories": {
-    "test": "tests"
-  },
+  "description": "Highlight a PDF in colours and get a formatted outline you can export.",
   "scripts": {
-    "test:navigation": "playwright test ./tests/navigation/ --project=chromium",
-    "test:navigation:report": "playwright show-report"
+    "test:e2e": "playwright test --project=chromium",
+    "test:e2e:all": "playwright test",
+    "test:e2e:report": "playwright show-report"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/deeowemez/swiftext.git"
   },
-  "keywords": [],
-  "author": "",
   "license": "ISC",
-  "type": "commonjs",
-  "bugs": {
-    "url": "https://github.com/deeowemez/swiftext/issues"
-  },
-  "homepage": "https://github.com/deeowemez/swiftext#readme",
   "devDependencies": {
     "@playwright/test": "^1.49.1",
     "@types/node": "^22.10.2"
-  },
-  "dependencies": {
-    "eslint-config-prettier": "^10.1.1",
-    "eslint-plugin-prettier": "^5.2.3"
   }
 }

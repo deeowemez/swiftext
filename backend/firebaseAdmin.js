@@ -1,11 +1,18 @@
-const admin = require("firebase-admin");
-const serviceAccount = require("./firebase-service-account.json");
+const { initializeApp, getApps, cert, applicationDefault } = require("firebase-admin/app");
+const { getAuth } = require("firebase-admin/auth");
 
-// Initialised once and shared by the auth controller and the auth middleware.
-if (!admin.apps.length) {
-  admin.initializeApp({
-    credential: admin.credential.cert(serviceAccount),
-  });
-}
+// Credentials come from FIREBASE_SERVICE_ACCOUNT (the JSON as a string) or, failing that,
+// the default chain (GOOGLE_APPLICATION_CREDENTIALS pointing at a key file).
+const getFirebaseAuth = () => {
+  if (!getApps().length) {
+    const json = process.env.FIREBASE_SERVICE_ACCOUNT;
+    initializeApp({
+      credential: json ? cert(JSON.parse(json)) : applicationDefault(),
+    });
+  }
+  return getAuth();
+};
 
-module.exports = admin;
+const verifyIdToken = (token) => getFirebaseAuth().verifyIdToken(token);
+
+module.exports = { verifyIdToken };

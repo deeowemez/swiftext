@@ -1,484 +1,433 @@
-import React, { MouseEvent, useEffect, useRef, useState } from "react";
-import CommentForm from "../components/EditPage/CommentForm";
-import ContextMenu, {
-  ContextMenuProps,
-  HighlightColorProfileProps,
-} from "../components/EditPage/ContextMenu";
-import ExpandableTip from "../components/EditPage/ExpandableTip";
-import HighlightContainer from "../components/EditPage/HighlightContainer";
-import Sidebar from "../components/EditPage/Sidebar";
-import Toolbar from "../components/EditPage/Toolbar";
+import { MouseEvent, useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useParams } from "react-router-dom";
 import {
   GhostHighlight,
-  Highlight,
   PdfHighlighter,
   PdfHighlighterUtils,
   PdfLoader,
   Tip,
   ViewportHighlight,
 } from "react-pdf-highlighter-extended";
-import { CommentedHighlight } from "../components/EditPage/types";
-import Quill from "quill";
+import CommentForm from "../components/EditPage/CommentForm";
+import ContextMenu, { ContextMenuProps } from "../components/EditPage/ContextMenu";
+import HighlightContainer from "../components/EditPage/HighlightContainer";
+import Toolbar, { Tool } from "../components/EditPage/Toolbar";
 import ControlBar from "../components/EditPage/ControlBar";
 import ConfigBar from "../components/EditPage/ConfigBar";
+import ProfileEditor from "../components/EditPage/ProfileEditor";
 import HighlightArrangementOverlay from "../components/EditPage/HighlightArrangementOverlay";
-import { useParams } from "react-router-dom";
-import axios from "axios";
+import Modal from "../components/Modal";
+import { api, errorMessage } from "../lib/api";
+import { PDF_WORKER_SRC } from "../lib/pdf";
+import { historyReducer, initialHistory } from "../lib/highlightHistory";
+import { insertInReadingOrder, sortByReadingOrder } from "../lib/outline";
+import { useAutosave } from "../lib/useAutosave";
+import { createHighlightLayerStore } from "../lib/highlightLayerStore";
+import type { CommentedHighlight, Profile } from "../lib/types";
 import warningIcon from "../assets/images/warning.svg";
 
-const getNextId = () => String(Math.random()).slice(2);
-
-const parseIdFromHash = () => {
-  return document.location.hash.slice("#highlight-".length);
-};
-
+const parseIdFromHash = () => document.location.hash.slice("#highlight-".length);
 const resetHash = () => {
   document.location.hash = "";
 };
 
-export interface User {
-  userID: string;
-  username: string;
-  email: string;
-}
+const MIN_ZOOM = 0.3;
+const MAX_ZOOM = 4;
 
-const EditPage: React.FC<{
-  user: User;
-  setUser: void;
-}> = ({ user, setUser }) => {
-  const [highlightColor, setHighlightColor] = useState("");
-  const [configID, setConfigID] = useState("default-1");
-  const [forceRenderProfile, setForceRenderProfile] = useState<boolean>(false);
-  const [highlightColorProfile, setHighlightColorProfile] = useState<
-    HighlightColorProfileProps[]
-  >([]);
-  const [highlightColorProfileID, setHighlightColorProfileID] = useState("");
-  const { "*": filePath } = useParams();
-  const [pdfFile, setPdfFile] = useState<File | null>(null);
+const isTyping = (target: EventTarget | null) =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
+
+const EditPage = () => {
+  const { fileId } = useParams();
   const [url, setUrl] = useState<string | null>(null);
-  const [highlights, setHighlights] = useState<Array<CommentedHighlight>>([]);
-  const undoStack = useRef<Array<Array<CommentedHighlight>>>([]);
-  const redoStack = useRef<Array<Array<CommentedHighlight>>>([]);
-  const currentPdfIndexRef = useRef(0);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [filename, setFilename] = useState<string>();
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [activeConfigID, setActiveConfigID] = useState("");
+  const [history, dispatch] = useReducer(historyReducer, initialHistory);
+  const highlights = history.present;
+  const [activeTool, setActiveTool] = useState<Tool>("highlightPen");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuProps | null>(null);
-  const [pdfScaleValue, setPdfScaleValue] = useState<number | undefined>(
-    undefined,
-  );
-  const [highlightPen, setHighlightPen] = useState<boolean>(true);
-  const [activeTool, setActiveTool] = useState<string>("highlightPen");
-  const [showArrangementOverlay, setShowArrangementOverlay] =
-    useState<boolean>(false);
-  const [showResetHighlightsWarning, setShowResetHighlightsWarning] =
-    useState<boolean>(false);
-  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [pdfScaleValue, setPdfScaleValue] = useState<number | undefined>(undefined);
+  const [overlay, setOverlay] = useState<"arrange" | "profiles" | "reset" | null>(null);
   const highlighterUtilsRef = useRef<PdfHighlighterUtils>();
+  const [layerStore] = useState(createHighlightLayerStore);
 
-  const backendUrl = import.meta.env.VITE_BACKEND_URL;
+  const { status: saveStatus, retry: retrySave } = useAutosave(fileId, highlights, history.dirty);
 
+  const activeProfile = profiles.find((p) => p.configID === activeConfigID) ?? profiles[0];
+
+  // Load everything for the file before the editor becomes interactive.
   useEffect(() => {
-    console.log("file details: ", pdfFile);
-  }, [pdfFile]);
+    if (!fileId) return;
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    setUrl(null);
+    setLoadError(null);
 
-  useEffect(() => {
-    const storedUser = JSON.parse(localStorage.getItem("user") || "{}");
-    console.log("user editpage: ", storedUser);
-
-    setCurrentUser(storedUser);
-
-    const loadFileByPath = async () => {
-      if (filePath) {
-        try {
-          // Fetch the file
-          const response = await axios.get(
-            `${backendUrl}/api/files/edit?filePath=${encodeURIComponent(filePath)}`,
-            {
-              responseType: "blob", // Ensures we get the file as a Blob
-            },
-          );
-
-          // Create a File object from the response Blob
-          const blob = response.data;
-          const file = new File([blob], filePath.split("/").pop() || "file", {
-            type: blob.type,
-          });
-
-          // Use the file object in your component
-          setPdfFile(file);
-
-          const profile = await fetchAndSetProfile(storedUser.userID);
-          console.log("editpage profile: ", profile);
-
-          // Convert File to Data URL for preview or further usage
-          const reader = new FileReader();
-          reader.onload = (e) => {
-            const result = e.target?.result;
-            if (result) {
-              setUrl(result as string);
-            }
-          };
-
-          reader.readAsDataURL(file);
-
-          // Fetch the highlights for the file using the filePath
-          const response_highlights = await axios.get(
-            `${backendUrl}/api/highlights?filePath=${encodeURIComponent(filePath)}`,
-          );
-
-          if (response_highlights.data.success) {
-            // Assuming highlights data is returned as an object or array
-            setHighlights(response_highlights.data.highlights);
-          } else {
-            console.log("No highlights found.");
-          }
-        } catch (error) {
-          console.error("Error fetching file or highlights:", error);
-        }
+    (async () => {
+      try {
+        const [blob, saved, userProfiles, files] = await Promise.all([
+          api.getFileContent(fileId),
+          api.getHighlights(fileId),
+          api.getProfiles(),
+          api.listFiles(),
+        ]);
+        if (cancelled) return;
+        dispatch({ type: "load", highlights: saved.highlights });
+        setProfiles(userProfiles);
+        setActiveConfigID(userProfiles[0]?.configID ?? "");
+        setFilename(files.find((f) => String(f.id) === fileId)?.filename);
+        // An object URL points at the downloaded blob instead of copying it into a
+        // (much larger) data URL.
+        objectUrl = URL.createObjectURL(blob);
+        setUrl(objectUrl);
+      } catch (err) {
+        if (!cancelled) setLoadError(errorMessage(err, "This file couldn't be opened."));
       }
-    };
-
-    loadFileByPath();
-  }, [filePath]);
-
-  useEffect(() => {
-    console.log("forceRenderProfile: ", forceRenderProfile);
-    if (currentUser) {
-      console.log("editpage currentUser.userID:", currentUser.userID);
-      fetchAndSetProfile(currentUser.userID);
-    } else {
-      console.error("No current user available.");
-    }
-  }, [forceRenderProfile]);
-
-  useEffect(() => {
-    console.log("configID: ", configID);
-  }, [configID]);
-
-  // Click listeners for context menu
-  useEffect(() => {
-    const handleClick = () => {
-      if (contextMenu) {
-        setContextMenu(null);
-      }
-    };
-
-    document.addEventListener("click", handleClick);
+    })();
 
     return () => {
-      document.removeEventListener("click", handleClick);
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [contextMenu]);
+  }, [fileId]);
 
-  const saveToUndoStack = () => {
-    undoStack.current.push([...highlights]);
-    redoStack.current = [];
+  // ---------- Changes to highlights (all undoable) ----------
+
+  // Takes only the data fields: a PdfSelection also carries a function.
+  const addHighlight = ({ type, position, content }: GhostHighlight) => {
+    if (!activeProfile) return;
+    const highlight: CommentedHighlight = {
+      type,
+      position,
+      content,
+      comment: "",
+      id: crypto.randomUUID(),
+      color: activeProfile.configColor,
+      configID: activeProfile.configID,
+      profileID: activeProfile.configID,
+    };
+    dispatch({ type: "commit", update: (prev) => insertInReadingOrder(prev, highlight) });
   };
 
-  const handleUndo = () => {
-    if (undoStack.current.length > 0) {
-      const lastState = undoStack.current.pop();
-      redoStack.current.push([...highlights]);
-      if (lastState) {
-        setHighlights(lastState);
-      }
-    }
-  };
+  const deleteHighlight = useCallback((id: string) => {
+    dispatch({ type: "commit", update: (prev) => prev.filter((h) => h.id !== id) });
+    setSelectedId((current) => (current === id ? null : current));
+  }, []);
 
-  const handleRedo = () => {
-    if (redoStack.current.length > 0) {
-      const nextState = redoStack.current.pop();
-      undoStack.current.push([...highlights]);
-      if (nextState) {
-        setHighlights(nextState);
-      }
-    }
-  };
+  const editHighlight = useCallback((id: string, edit: Partial<CommentedHighlight>) => {
+    dispatch({
+      type: "commit",
+      update: (prev) => prev.map((h) => (h.id === id ? { ...h, ...edit } : h)),
+    });
+  }, []);
 
-  const fetchAndSetProfile = async (userID: string) => {
+  const undo = useCallback(() => dispatch({ type: "undo" }), []);
+  const redo = useCallback(() => dispatch({ type: "redo" }), []);
+
+  // Saving profiles recolours the highlights that use a changed colour. Highlights
+  // whose profile was removed are kept (they show as plain text in the outline).
+  const saveProfiles = async (next: Profile[]) => {
+    let saved: Profile[];
     try {
-      const response = await axios.get(`${backendUrl}/api/profile/${userID}`);
-      const { data } = response;
-      console.log("fetchprofile data: ", data.data);
-
-      if (data.success && data.data.length > 0) {
-        setHighlightColorProfile(data.data);
-        setHighlightColor(data.data[0].configColor.S);
-        setConfigID(data.data[0].configID.S);
-        return data.data;
-      } else {
-        console.error("Error fetching profiles:", data.error);
-      }
-    } catch (error) {
-      console.error("Axios error:", error);
-      return [];
+      saved = await api.saveProfiles(next);
+    } catch (err) {
+      throw new Error(errorMessage(err, "Couldn't save your colours."));
     }
-  };
-
-  const handleViewportContextMenu = async (
-    event: MouseEvent<HTMLDivElement>,
-  ) => {
-    const target = event.target as HTMLElement;
-
-    // Check if the right-click is not within a highlight container
-    if (
-      !target.closest(".TextHighlight__part") &&
-      !target.closest(".AreaHighlight__part")
-    ) {
-      if (activeTool == "highlightPen") {
-        event.preventDefault();
-        setContextMenu({
-          xPos: event.clientX,
-          yPos: event.clientY,
-          menuType: "viewport-menu",
-          listHighlightColorProfile: highlightColorProfile,
-          setHighlightColor: setHighlightColor,
-          setConfigID: setConfigID,
+    const colours = new Map(saved.map((p) => [p.configID, p.configColor]));
+    dispatch({
+      type: "commit",
+      update: (prev) => {
+        let changed = false;
+        const recoloured = prev.map((h) => {
+          const colour = colours.get(h.configID);
+          if (colour && colour !== h.color) {
+            changed = true;
+            return { ...h, color: colour };
+          }
+          return h;
         });
-      }
+        return changed ? recoloured : prev;
+      },
+    });
+    setProfiles(saved);
+    if (!saved.some((p) => p.configID === activeConfigID)) {
+      setActiveConfigID(saved[0]?.configID ?? "");
     }
   };
 
-  const handleContextMenu = (
+  // ---------- Viewer interactions ----------
+
+  const zoom = (delta: number) => {
+    const current = highlighterUtilsRef.current?.getViewer()?.currentScale ?? pdfScaleValue ?? 1;
+    // Round to one decimal so repeated steps don't drift.
+    const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round((current + delta) * 10) / 10));
+    setPdfScaleValue(next);
+  };
+
+  const editComment = (highlight: ViewportHighlight<CommentedHighlight>) => {
+    const utils = highlighterUtilsRef.current;
+    if (!utils) return;
+    const tip: Tip = {
+      position: highlight.position,
+      content: (
+        <CommentForm
+          initialValue={highlight.comment}
+          onSubmit={(input) => {
+            editHighlight(highlight.id, { comment: input });
+            utils.setTip(null);
+            utils.toggleEditInProgress(false);
+          }}
+        />
+      ),
+    };
+    utils.setTip(tip);
+    utils.toggleEditInProgress(true);
+  };
+
+  const handleHighlightClick = (highlight: ViewportHighlight<CommentedHighlight>) => {
+    if (activeTool === "eraser") {
+      deleteHighlight(highlight.id);
+    } else {
+      setSelectedId(highlight.id);
+    }
+  };
+
+  const handleHighlightContextMenu = (
     event: MouseEvent<HTMLDivElement>,
     highlight: ViewportHighlight<CommentedHighlight>,
   ) => {
     event.preventDefault();
-
+    event.stopPropagation();
+    setSelectedId(highlight.id);
     setContextMenu({
+      menuType: "context-menu",
       xPos: event.clientX,
       yPos: event.clientY,
-      menuType: "context-menu",
-      deleteHighlight: () => deleteHighlight(highlight),
+      deleteHighlight: () => deleteHighlight(highlight.id),
       editComment: () => editComment(highlight),
     });
   };
 
-  const addHighlight = (highlight: GhostHighlight, comment: string) => {
-    console.log("Saving highlight", highlight);
-    saveToUndoStack();
-    setHighlights([
-      ...highlights,
-      {
-        ...highlight,
-        comment,
-        id: getNextId(),
-        color: highlightColor,
-        configID: configID,
-        profileID: highlightColorProfileID,
-      },
-    ]);
+  const handleViewportContextMenu = (event: MouseEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement;
+    if (target.closest(".TextHighlight__part") || target.closest(".AreaHighlight__part")) return;
+    if (activeTool !== "highlightPen") return;
+    event.preventDefault();
+    setContextMenu({
+      menuType: "viewport-menu",
+      xPos: event.clientX,
+      yPos: event.clientY,
+      profiles,
+      selectedConfigID: activeProfile?.configID ?? "",
+      onSelectProfile: (profile) => setActiveConfigID(profile.configID),
+    });
   };
 
-  // useEffect to log highlights whenever it changes
+  // Close the context menu on any click elsewhere.
   useEffect(() => {
-    console.log("Current highlights:", highlights);
-    // console.log("Current profile: ", highlightColorProfile[0].highlightColorProfile.S);
-  }, [highlights, highlightColorProfile]); // This effect runs every time 'highlights' changes
+    if (!contextMenu) return;
+    const close = () => setContextMenu(null);
+    document.addEventListener("click", close);
+    return () => document.removeEventListener("click", close);
+  }, [contextMenu]);
 
-  const deleteHighlight = (highlight: ViewportHighlight | Highlight) => {
-    console.log("Deleting highlight", highlight);
-    saveToUndoStack();
-    setTimeout(() => {
-      setHighlights(highlights.filter((h) => h.id != highlight.id));
-    }, 0);
+  // Scroll to a highlight when the URL hash names one. The listener is registered
+  // once and reads the latest highlights through a ref.
+  const highlightsRef = useRef(highlights);
+  highlightsRef.current = highlights;
+  useEffect(() => {
+    const onHashChange = () => {
+      const highlight = highlightsRef.current.find((h) => h.id === parseIdFromHash());
+      if (highlight) highlighterUtilsRef.current?.scrollToHighlight(highlight);
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
+  // Keyboard shortcuts: undo/redo, 1–9 to pick a colour, Delete for the selection,
+  // Esc to clear it.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (overlay || isTyping(event.target)) return;
+      const mod = event.metaKey || event.ctrlKey;
+      const key = event.key.toLowerCase();
+      if (mod && key === "z") {
+        event.preventDefault();
+        if (event.shiftKey) redo();
+        else undo();
+      } else if (mod && key === "y") {
+        event.preventDefault();
+        redo();
+      } else if (!mod && /^[1-9]$/.test(event.key)) {
+        const profile = profiles[Number(event.key) - 1];
+        if (profile) setActiveConfigID(profile.configID);
+      } else if ((event.key === "Delete" || event.key === "Backspace") && selectedId) {
+        event.preventDefault();
+        deleteHighlight(selectedId);
+      } else if (event.key === "Escape") {
+        setSelectedId(null);
+        setContextMenu(null);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [overlay, profiles, selectedId, undo, redo, deleteHighlight]);
+
+  // Highlight layers live in separate React roots that the library re-renders only
+  // when highlights change, so they read editor state from this store instead.
+  layerStore.actions.current = {
+    editHighlight,
+    onContextMenu: handleHighlightContextMenu,
+    onHighlightClick: handleHighlightClick,
   };
+  useEffect(() => {
+    layerStore.setState({ selectedId, erasing: activeTool === "eraser" });
+  }, [layerStore, selectedId, activeTool]);
 
-  const editHighlight = (
-    idToUpdate: string,
-    edit: Partial<CommentedHighlight>,
-  ) => {
-    console.log(`Editing highlight ${idToUpdate} with `, edit);
-    saveToUndoStack();
-    setHighlights(
-      highlights.map((highlight) =>
-        highlight.id === idToUpdate ? { ...highlight, ...edit } : highlight,
-      ),
+  // ---------- Render ----------
+
+  let viewer;
+  if (loadError) {
+    viewer = (
+      <div role="alert" className="m-auto max-w-sm text-center font-sserif text-gray-600">
+        <p className="mb-2 font-semibold">Couldn’t open this file</p>
+        <p className="text-sm">{loadError}</p>
+      </div>
     );
-  };
-
-  const resetHighlights = async () => {
-    setHighlights([]);
-  };
-
-  const getHighlightById = (id: string) => {
-    return highlights.find((highlight) => highlight.id === id);
-  };
-
-  // Open comment tip and update highlight with new user input
-  const editComment = (highlight: ViewportHighlight<CommentedHighlight>) => {
-    if (!highlighterUtilsRef.current) return;
-
-    const editCommentTip: Tip = {
-      position: highlight.position,
-      content: (
-        <CommentForm
-          placeHolder={highlight.comment}
-          onSubmit={(input) => {
-            editHighlight(highlight.id, { comment: input });
-            highlighterUtilsRef.current!.setTip(null);
-            highlighterUtilsRef.current!.toggleEditInProgress(false);
-          }}
-        ></CommentForm>
-      ),
-    };
-
-    highlighterUtilsRef.current.setTip(editCommentTip);
-    highlighterUtilsRef.current.toggleEditInProgress(true);
-  };
-
-  // Scroll to highlight based on hash in the URL
-  const scrollToHighlightFromHash = () => {
-    const highlight = getHighlightById(parseIdFromHash());
-
-    if (highlight && highlighterUtilsRef.current) {
-      highlighterUtilsRef.current.scrollToHighlight(highlight);
-    }
-  };
-
-  const toggleActiveTool = (activeTool: string) => {
-    setActiveTool(activeTool);
-    console.log("Active Tool: ", activeTool);
-    if (activeTool == "eraser") {
-      setHighlightPen(false);
-    }
-    if (highlightPen == false && activeTool == "highlightPen") {
-      setHighlightPen(true);
-    }
-  };
-
-  // Hash listeners for autoscrolling to highlights
-  useEffect(() => {
-    window.addEventListener("hashchange", scrollToHighlightFromHash);
-
-    return () => {
-      window.removeEventListener("hashchange", scrollToHighlightFromHash);
-    };
-  }, [scrollToHighlightFromHash]);
+  } else if (!url) {
+    viewer = <p className="m-auto font-sserif text-gray-500">Loading document…</p>;
+  } else {
+    viewer = (
+      <PdfLoader
+        document={url}
+        workerSrc={PDF_WORKER_SRC}
+        errorMessage={() => (
+          <p role="alert" className="m-auto font-sserif text-gray-600">
+            This PDF couldn’t be displayed.
+          </p>
+        )}
+      >
+        {(pdfDocument) => (
+          <PdfHighlighter
+            enableAreaSelection={(event) => event.altKey}
+            pdfDocument={pdfDocument}
+            onScrollAway={resetHash}
+            utilsRef={(utils) => {
+              highlighterUtilsRef.current = utils;
+            }}
+            pdfScaleValue={pdfScaleValue}
+            textSelectionColor={
+              activeTool === "highlightPen" ? activeProfile?.configColor : undefined
+            }
+            onSelection={
+              activeTool === "highlightPen" && activeProfile
+                ? (selection) => {
+                    // Not makeGhostHighlight(): the library would draw a second, id-less
+                    // copy until the next click, and removing it swallows that click.
+                    addHighlight(selection);
+                    window.getSelection()?.removeAllRanges();
+                  }
+                : undefined
+            }
+            highlights={highlights}
+          >
+            <HighlightContainer store={layerStore} />
+          </PdfHighlighter>
+        )}
+      </PdfLoader>
+    );
+  }
 
   return (
-    <div className="flex w-screen min-h-screen">
+    <div className="flex min-h-screen w-full">
       <ControlBar
-        currentUser={currentUser}
-        setPdfScaleValue={(value) => setPdfScaleValue(value)}
-        highlightColorProfile={highlightColorProfile}
-        setForceRenderProfile={setForceRenderProfile}
-        showResetHighlightsWarning={showResetHighlightsWarning}
-        setShowResetHighlightsWarning={setShowResetHighlightsWarning}
-        forceRenderProfile={forceRenderProfile}
-        setHighlights={setHighlights}
-        highlights={highlights}
-        resetHighlights={resetHighlights}
+        onOpenProfiles={() => setOverlay("profiles")}
+        onZoomIn={() => zoom(0.1)}
+        onZoomOut={() => zoom(-0.1)}
+        onDeleteAll={() => setOverlay("reset")}
+        canDeleteAll={highlights.length > 0}
       />
-      <div
-        className="min-h-screen w-full overflow-hidden relative flex flex-1"
+      <main
+        className="relative flex min-h-screen w-full flex-1 overflow-hidden"
         onContextMenu={handleViewportContextMenu}
       >
-        {url ? (
-          <PdfLoader document={url}>
-            {(pdfDocument) => (
-              <>
-                <PdfHighlighter
-                  enableAreaSelection={(event) => event.altKey}
-                  pdfDocument={pdfDocument}
-                  onScrollAway={resetHash}
-                  utilsRef={(_pdfHighlighterUtils) => {
-                    highlighterUtilsRef.current = _pdfHighlighterUtils;
-                  }}
-                  pdfScaleValue={pdfScaleValue}
-                  textSelectionColor={highlightPen ? highlightColor : undefined}
-                  onSelection={
-                    highlightPen
-                      ? (selection) =>
-                          addHighlight(selection.makeGhostHighlight(), "")
-                      : undefined
-                  }
-                  // selectionTip={highlightPen ? undefined : <ExpandableTip addHighlight={addHighlight} />}
-                  selectionTip={undefined}
-                  highlights={highlights}
-                >
-                  {highlights.map((highlight) => (
-                    <HighlightContainer
-                      key={highlight.id}
-                      highlight={highlight}
-                      editHighlight={editHighlight}
-                      onContextMenu={handleContextMenu}
-                      highlightColor={highlight.color}
-                    />
-                  ))}
-                </PdfHighlighter>
-              </>
-            )}
-          </PdfLoader>
-        ) : (
-          <div className="flex justify-center items-center">
-            <p>Please upload a PDF file to highlight</p>
-          </div>
-        )}
-        {showArrangementOverlay && (
-          <HighlightArrangementOverlay
-            highlights={highlights}
-            setHighlights={setHighlights}
-            setShowArrangementOverlay={setShowArrangementOverlay}
-          />
-        )}
-        <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-10">
-          {" "}
-          {/* transform */}
+        {viewer}
+        <div className="absolute bottom-5 left-1/2 z-10 -translate-x-1/2">
           <Toolbar
-            toggleActiveTool={toggleActiveTool}
             activeTool={activeTool}
-            handleRedo={handleRedo}
-            handleUndo={handleUndo}
-            highlights={highlights}
+            onToolChange={setActiveTool}
+            canUndo={history.past.length > 0}
+            canRedo={history.future.length > 0}
+            onUndo={undo}
+            onRedo={redo}
           />
         </div>
-      </div>
-      <div className="w-2/5">
+      </main>
+      <div className="w-2/5 shrink-0">
         <ConfigBar
-          user={user}
-          setUser={setUser}
           highlights={highlights}
-          setHighlights={setHighlights}
-          highlightColorProfile={highlightColorProfile}
-          showArrangementOverlay={showArrangementOverlay}
-          setShowArrangementOverlay={setShowArrangementOverlay}
+          profiles={profiles}
+          filename={filename}
+          onOpenArrangement={() => setOverlay("arrange")}
+          saveStatus={saveStatus}
+          onRetrySave={retrySave}
         />
       </div>
+
       {contextMenu && <ContextMenu {...contextMenu} />}
-      {showResetHighlightsWarning && (
-        <>
-          <div className="fixed inset-0 bg-[#F4F4F4] opacity-65 z-30" />
-          <div className="flex flex-col absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 shadow-xl border border-[#C1C1C1] bg-white w-1/3 h-[200px] rounded-lg text-white font-sserif p-10 z-30">
-            <div className="flex items-start gap-6">
-              <img src={warningIcon} alt="" className="w-20 mt-1" />
-              <div className="text-gray-600">
-                <p className="text-lg font-semibold">Warning</p>
-                <p className="text-sm">
-                  Proceeding with this action will delete all user highlights
-                  within the current file. Continue?
-                </p>
-              </div>
-            </div>
-            <div className="flex justify-evenly w-full mt-4 text-sm">
-              <button
-                className="px-6 py-2 bg-gray-300 text-gray-700 rounded-md shadow-md hover:bg-gray-400"
-                onClick={() => {
-                  setShowResetHighlightsWarning(!showResetHighlightsWarning);
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                className="px-6 py-2 bg-red-500 text-white rounded-md shadow-md hover:bg-red-600"
-                onClick={() => {
-                  setHighlights([]);
-                  setShowResetHighlightsWarning(!showResetHighlightsWarning);
-                }}
-              >
-                Delete
-              </button>
-            </div>
+
+      {overlay === "arrange" && (
+        <HighlightArrangementOverlay
+          highlights={highlights}
+          onReorder={(next) => dispatch({ type: "commit", update: () => next })}
+          onSortByPosition={() => dispatch({ type: "commit", update: sortByReadingOrder })}
+          onClose={() => setOverlay(null)}
+        />
+      )}
+
+      {overlay === "profiles" && (
+        <ProfileEditor
+          profiles={profiles}
+          highlights={highlights}
+          onSave={saveProfiles}
+          onClose={() => setOverlay(null)}
+        />
+      )}
+
+      {overlay === "reset" && (
+        <Modal title="Delete all highlights?" onClose={() => setOverlay(null)}>
+          <div className="flex items-start gap-4">
+            <img src={warningIcon} alt="" className="w-12" />
+            <p className="text-sm text-gray-600">
+              This deletes all {highlights.length} highlights in this file. You can undo it with
+              Undo.
+            </p>
           </div>
-        </>
+          <div className="mt-6 flex justify-end gap-3 text-sm">
+            <button
+              type="button"
+              className="rounded-md bg-gray-300 px-6 py-2 text-gray-700 hover:bg-gray-400"
+              onClick={() => setOverlay(null)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="rounded-md bg-red-500 px-6 py-2 text-white hover:bg-red-600"
+              onClick={() => {
+                dispatch({ type: "commit", update: (prev) => (prev.length ? [] : prev) });
+                setSelectedId(null);
+                setOverlay(null);
+              }}
+            >
+              Delete all
+            </button>
+          </div>
+        </Modal>
       )}
     </div>
   );
