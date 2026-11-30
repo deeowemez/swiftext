@@ -1,19 +1,9 @@
-import React from "react";
 import type { ViewportHighlight } from "react-pdf-highlighter-extended";
-
 import "../../styles/HighlightPopup.css";
-import { CommentedHighlight } from "./types";
+import type { CommentedHighlight } from "../../lib/types";
 
-interface HighlightPopupProps {
-  highlight: ViewportHighlight<CommentedHighlight>;
-}
-
-const HighlightPopup = ({ highlight }: HighlightPopupProps) => {
-  return highlight.comment ? (
-    <div className="Highlight__popup">{highlight.comment}</div>
-  ) : (
-    <div className="Highlight__popup">Comment has no Text</div>
-  );
-};
+const HighlightPopup = ({ highlight }: { highlight: ViewportHighlight<CommentedHighlight> }) => (
+  <div className="Highlight__popup">{highlight.comment}</div>
+);
 
 export default HighlightPopup;

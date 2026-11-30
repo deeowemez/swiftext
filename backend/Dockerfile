@@ -1,19 +1,21 @@
-FROM node:18
+FROM node:22-slim
 
+# LibreOffice Writer converts .docx to PDF; the fonts keep the output readable.
 RUN apt-get update -y && \
-    apt-get install -y libreoffice && \
+    apt-get install -y --no-install-recommends libreoffice-writer fonts-dejavu-core fonts-liberation && \
     rm -rf /var/lib/apt/lists/*
-
-COPY package*.json ./
 
 WORKDIR /app
 
-RUN npm install && \
-    npm install libreoffice-convert jwt-decode@3.1.2 && \
-    npm install -g nodemon pm2
+COPY package*.json ./
+RUN npm ci --omit=dev
 
 COPY . .
 
-EXPOSE 5000
+ENV NODE_ENV=production \
+    STORAGE_PATH=/app/files
+RUN mkdir -p /app/files && chown node:node /app/files
 
-CMD ["npm", "start"]
+USER node
+EXPOSE 5000
+CMD ["node", "index.js"]

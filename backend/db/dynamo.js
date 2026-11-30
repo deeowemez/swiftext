@@ -1,251 +1,198 @@
+const { DynamoDBClient, DescribeTableCommand } = require("@aws-sdk/client-dynamodb");
 const {
-  DynamoDBClient,
-  CreateTableCommand,
-  PutItemCommand,
-  ScanCommand,
-  DeleteItemCommand,
-} = require("@aws-sdk/client-dynamodb");
-require("dotenv").config();
+  DynamoDBDocumentClient,
+  QueryCommand,
+  TransactWriteCommand,
+} = require("@aws-sdk/lib-dynamodb");
+const { z } = require("zod");
+const { PROFILE_TABLE } = require("../config");
 
-const dynamoDB = new DynamoDBClient({
+// Credentials come from the default AWS chain (env, shared config, instance role).
+const client = new DynamoDBClient({
   region: process.env.AWS_REGION,
-  endpoint: process.env.AWS_DYNAMO_ENDPOINT,
-  accessKeyId: process.env.AWS_ACCESS_KEY_ID,
-  secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
-  // sessionToken: process.env.AWS_SESSION_TOKEN,
+  ...(process.env.AWS_DYNAMO_ENDPOINT ? { endpoint: process.env.AWS_DYNAMO_ENDPOINT } : {}),
+});
+const ddb = DynamoDBDocumentClient.from(client, {
+  marshallOptions: { removeUndefinedValues: true },
 });
 
-const createTable = async () => {
-  const params = {
-    TableName: "HighlightColorProfiles",
-    AttributeDefinitions: [
-      { AttributeName: "userID", AttributeType: "S" },
-      { AttributeName: "configID", AttributeType: "S" },
-    ],
-    KeySchema: [
-      {
-        AttributeName: "userID",
-        KeyType: "HASH",
-      }, // Partition key
-      { AttributeName: "configID", KeyType: "RANGE" }, // Sort key
-    ],
-    ProvisionedThroughput: {
-      ReadCapacityUnits: 5,
-      WriteCapacityUnits: 5,
-    },
-  };
+const MAX_PROFILES = 15;
+const FONTS = ["serif", "sans-serif", "monospace"];
+const LISTS = ["", "bullet", "ordered", "check"];
+const ALIGNS = ["left", "center", "right", "justify"];
+const SIZES = ["small", "normal", "large", "huge"];
+const HEX = /^#[0-9a-fA-F]{6}$/;
 
-  try {
-    const command = new CreateTableCommand(params);
-    const response = await dynamoDB.send(command);
-    console.log("Table created:", response);
-  } catch (error) {
-    console.error("Error creating table:", error);
-  }
+const hex = z
+  .string()
+  .regex(HEX, "must be a #rrggbb colour")
+  .transform((s) => s.toLowerCase());
+
+const profileSchema = z.object({
+  configID: z.string().min(1).max(80),
+  label: z.string().max(40).default(""),
+  configColor: hex,
+  color: hex,
+  background: z.union([hex, z.literal("")]),
+  font: z.enum(FONTS),
+  bold: z.boolean(),
+  italic: z.boolean(),
+  underline: z.boolean(),
+  strike: z.boolean(),
+  header: z.number().int().min(0).max(6),
+  list: z.enum(LISTS),
+  indent: z.number().int().min(0).max(5),
+  align: z.enum(ALIGNS),
+  size: z.enum(SIZES),
+});
+
+// Unknown keys (userID among them) are stripped by zod, so the body can't pick the owner.
+const saveProfilesSchema = z.object({
+  profiles: z
+    .array(profileSchema)
+    .max(MAX_PROFILES, `at most ${MAX_PROFILES} profiles`)
+    .superRefine((profiles, ctx) => {
+      const seen = new Set();
+      for (const p of profiles) {
+        if (seen.has(p.configID)) {
+          ctx.addIssue({ code: "custom", message: `duplicate configID "${p.configID}"` });
+          return;
+        }
+        seen.add(p.configID);
+      }
+    }),
+});
+
+const base = {
+  background: "",
+  color: "#000000",
+  font: "serif",
+  strike: false,
+  align: "left",
 };
-
-const updateHighlightColorProfiles = async (newItems, userID) => {
-  // Get the existing items in the table for the given highlightColorProfile
-  console.log("userid updatehighlight: ", userID);
-  const existingItems = await getHighlightProfile(userID);
-  console.log("existing map: ", existingItems);
-
-  // Convert the existing items into a map for easier comparison
-  const existingItemsMap = new Map(
-    existingItems.map((item) => [item.configID.S, item]),
-  );
-
-  // Compare and remove items that no longer exist in the new list
-  for (const existingItem of existingItems) {
-    const itemInNewList = newItems.find(
-      (item) => item.configID.S === existingItem.configID.S,
-    );
-    if (!itemInNewList) {
-      // Item is not in the new list, so delete it
-      // console.log('item not in new list: ', existingItem);
-      await deleteItem(existingItem.userID.S, existingItem.configID.S);
-    }
-  }
-
-  // Add or update items in the table
-  for (const newItem of newItems) {
-    const existingItem = existingItemsMap.get(newItem.configID.S);
-
-    if (!existingItem) {
-      // Item does not exist in the table, so add it
-      // console.log('Adding new item: ', newItem);
-      await insertItems([newItem]);
-    } else {
-      // Item exists, but we re-insert it to ensure it matches the new list
-      // console.log('Re-uploading item: ', newItem);
-      await deleteItem(newItem.userID.S, newItem.configID.S); // Delete the existing item
-      await insertItems([newItem]); // Insert the new item
-    }
-  }
-
-  console.log("Table updated successfully.");
-};
-
-const defaultProfile = (userID) => [
-  {
-    userID: { S: userID },
-    highlightColorProfile: { S: "default" },
-    configColor: { S: "#91f3d4" },
-    configID: { S: "default-1" },
-    background: { S: "" },
-    color: { S: "#000000" },
-    font: { S: "serif" },
-    bold: { BOOL: false },
-    italic: { BOOL: true },
-    underline: { BOOL: false },
-    strike: { BOOL: false },
-    header: { N: 1 },
-    list: { S: "" },
-    indent: { N: 0 },
-    align: { S: "left" },
-    size: { S: "huge" },
-  },
-  {
-    userID: { S: userID },
-    highlightColorProfile: { S: "default" },
-    configColor: { S: "#f8ff8f" },
-    configID: { S: "default-2" },
-    background: { S: "" },
-    color: { S: "#000000" },
-    font: { S: "serif" },
-    bold: { BOOL: false },
-    italic: { BOOL: false },
-    underline: { BOOL: true },
-    strike: { BOOL: false },
-    header: { N: 2 },
-    list: { S: "check" },
-    indent: { N: 1 },
-    align: { S: "left" },
-    size: { S: "large" },
-  },
-  {
-    userID: { S: userID },
-    highlightColorProfile: { S: "default" },
-    configColor: { S: "#f3ad91" },
-    configID: { S: "default-3" },
-    background: { S: "" },
-    color: { S: "#000000" },
-    font: { S: "serif" },
-    bold: { BOOL: true },
-    italic: { BOOL: false },
-    underline: { BOOL: false },
-    strike: { BOOL: false },
-    header: { N: 3 },
-    list: { S: "" },
-    indent: { N: 2 },
-    align: { S: "left" },
-    size: { S: "small" },
-  },
+const DEFAULT_PROFILES = [
+  { ...base, configID: "default-1", label: "Heading", configColor: "#91f3d4", bold: false, italic: true, underline: false, header: 1, list: "", indent: 0, size: "huge" },
+  { ...base, configID: "default-2", label: "Subheading", configColor: "#f8ff8f", bold: false, italic: false, underline: true, header: 2, list: "check", indent: 1, size: "large" },
+  { ...base, configID: "default-3", label: "Key point", configColor: "#f3ad91", bold: true, italic: false, underline: false, header: 3, list: "", indent: 2, size: "small" },
 ];
 
-const insertItems = async (items) => {
-  const results = [];
+const pick = (value, allowed, fallback) => (allowed.includes(value) ? value : fallback);
+const intIn = (value, min, max, fallback) => {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= min && n <= max ? n : fallback;
+};
+const bool = (value) => value === true || value === "true";
+const colour = (value, fallback) =>
+  typeof value === "string" && HEX.test(value) ? value.toLowerCase() : fallback;
+
+// Turns a stored item (possibly written by the old low-level code, with numbers as
+// strings and no label) into a Profile.
+const normalizeProfile = (item) => ({
+  configID: String(item.configID),
+  label: typeof item.label === "string" ? item.label.slice(0, 40) : "",
+  configColor: colour(item.configColor, "#ffff00"),
+  color: colour(item.color, "#000000"),
+  background: colour(item.background, ""),
+  font: pick(item.font, FONTS, "serif"),
+  bold: bool(item.bold),
+  italic: bool(item.italic),
+  underline: bool(item.underline),
+  strike: bool(item.strike),
+  header: intIn(item.header, 0, 6, 0),
+  list: pick(item.list, LISTS, ""),
+  indent: intIn(item.indent, 0, 5, 0),
+  align: pick(item.align, ALIGNS, "left"),
+  size: pick(item.size, SIZES, "normal"),
+});
+
+const queryItems = async (userID) => {
+  const items = [];
+  let ExclusiveStartKey;
+  do {
+    const res = await ddb.send(
+      new QueryCommand({
+        TableName: PROFILE_TABLE,
+        KeyConditionExpression: "userID = :u",
+        ExpressionAttributeValues: { ":u": userID },
+        ExclusiveStartKey,
+      }),
+    );
+    items.push(...(res.Items || []));
+    ExclusiveStartKey = res.LastEvaluatedKey;
+  } while (ExclusiveStartKey);
+  return items;
+};
+
+const sortItems = (items) =>
+  [...items].sort((a, b) => {
+    const oa = Number.isFinite(Number(a.order)) ? Number(a.order) : Infinity;
+    const ob = Number.isFinite(Number(b.order)) ? Number(b.order) : Infinity;
+    if (oa !== ob) return oa - ob;
+    return String(a.configID).localeCompare(String(b.configID));
+  });
+
+const listProfiles = async (userID) => sortItems(await queryItems(userID)).map(normalizeProfile);
+
+// Writes the defaults only if the user has no profiles. Safe to call concurrently: the
+// conditional puts make a second seeder's transaction fail, and it then reads what exists.
+const ensureProfiles = async (userID) => {
+  const existing = await listProfiles(userID);
+  if (existing.length) return existing;
   try {
-    for (const item of items) {
-      const command = new PutItemCommand({
-        TableName: "HighlightColorProfiles",
-        Item: {
-          userID: { S: item.userID.S },
-          highlightColorProfile: { S: item.highlightColorProfile.S },
-          configColor: { S: item.configColor.S },
-          configID: { S: item.configID.S },
-          color: { S: item.color.S },
-          background: { S: item.background.S },
-          font: { S: item.font.S },
-          bold: { BOOL: item.bold.BOOL },
-          italic: { BOOL: item.italic.BOOL },
-          underline: { BOOL: item.underline.BOOL },
-          strike: { BOOL: item.strike.BOOL },
-          header: { N: item.header.N.toString() },
-          list: { S: item.list.S },
-          indent: { N: item.indent.N.toString() },
-          align: { S: item.align.S },
-          size: { S: item.size.S },
-        },
-      });
-      // console.log(command)
-      await dynamoDB.send(command);
-      // console.log("Successfully inserted item:", item);
-    }
-  } catch (error) {
-    console.error("Error inserting item:", error);
+    await ddb.send(
+      new TransactWriteCommand({
+        TransactItems: DEFAULT_PROFILES.map((p, order) => ({
+          Put: {
+            TableName: PROFILE_TABLE,
+            Item: { ...p, userID, order },
+            ConditionExpression: "attribute_not_exists(configID)",
+          },
+        })),
+      }),
+    );
+  } catch (err) {
+    if (err.name !== "TransactionCanceledException") throw err;
+    const now = await listProfiles(userID);
+    if (now.length) return now;
+    throw err;
   }
-  return results;
+  return DEFAULT_PROFILES.map((p) => ({ ...p }));
 };
 
-const getHighlightProfile = async (userID) => {
-  const params = {
-    TableName: "HighlightColorProfiles",
-    FilterExpression: "userID = :userID",
-    ExpressionAttributeValues: {
-      ":userID": { S: userID },
-    },
-  };
-
-  try {
-    // Create and send the ScanCommand
-    const command = new ScanCommand(params);
-    const response = await dynamoDB.send(command);
-
-    // Output the retrieved items
-    console.log("Items in table:", response.Items);
-    return response.Items;
-  } catch (error) {
-    console.error("Error listing items:", error);
+// Replaces the user's profiles atomically: put every given profile, delete the rest.
+const saveProfiles = async (userID, profiles) => {
+  const keep = new Set(profiles.map((p) => p.configID));
+  const existing = await queryItems(userID);
+  const TransactItems = [
+    ...profiles.map((p, order) => ({
+      Put: { TableName: PROFILE_TABLE, Item: { ...p, userID, order } },
+    })),
+    ...existing
+      .filter((item) => !keep.has(item.configID))
+      .map((item) => ({
+        Delete: { TableName: PROFILE_TABLE, Key: { userID, configID: item.configID } },
+      })),
+  ];
+  if (TransactItems.length > 100) {
+    throw new Error("Too many profile changes for one transaction");
   }
-};
-
-// Function to delete a specific item
-const deleteItem = async (userID, configID) => {
-  const params = {
-    TableName: "HighlightColorProfiles",
-    Key: {
-      userID: { S: userID },
-      configID: { S: configID },
-    },
-  };
-
-  try {
-    const command = new DeleteItemCommand(params);
-    await dynamoDB.send(command);
-    console.log(`Deleted item with userID: ${userID}, configID: ${configID}`);
-  } catch (error) {
-    console.error("Error deleting item:", error);
+  if (TransactItems.length) {
+    await ddb.send(new TransactWriteCommand({ TransactItems }));
   }
+  return profiles;
 };
 
-const deleteItemsByHighlightColorProfile = async (highlightColorProfile) => {
-  const items = await getHighlightProfile(highlightColorProfile);
-
-  for (const item of items) {
-    const userID = item.userID.S;
-    const configID = item.configID.S;
-    await deleteItem(userID, configID); // Delete each item by its primary key
-  }
-
-  console.log(
-    `Deleted all items with highlightColorProfile: ${highlightColorProfile}`,
-  );
-};
-
-const main = async () => {
-  await createTable();
-  // await insertItems();
-  // await deleteItemsByHighlightColorProfile('default');
-  // const response = await getHighlightProfile("71762101b373411a");
-  // console.log(response);
-};
-
-// main();
+const describeTable = () => client.send(new DescribeTableCommand({ TableName: PROFILE_TABLE }));
 
 module.exports = {
-  getHighlightProfile,
-  insertItems,
-  updateHighlightColorProfiles,
-  defaultProfile,
+  client,
+  ddb,
+  MAX_PROFILES,
+  DEFAULT_PROFILES,
+  saveProfilesSchema,
+  normalizeProfile,
+  listProfiles,
+  ensureProfiles,
+  saveProfiles,
+  describeTable,
 };

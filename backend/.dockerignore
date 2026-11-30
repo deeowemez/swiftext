@@ -1,6 +1,16 @@
 node_modules
 npm-debug.log
 files/
+test/
+coverage/
+vitest.config.mjs
 .env
-.env-prod
-.env-dev
+.env.*
+!.env.example
+# credentials must never be baked into the image
+firebase-service-account.json
+*service-account*.json
+*credentials*.json
+*.pem
+*.key
+*.p12

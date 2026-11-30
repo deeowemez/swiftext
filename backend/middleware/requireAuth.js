@@ -1,21 +1,22 @@
-const admin = require("../firebaseAdmin");
-
-// Verifies the Firebase ID token in "Authorization: Bearer <token>" and sets
-// req.userID from it. Handlers must use req.userID, never a userID sent by the client.
-const requireAuth = async (req, res, next) => {
+// Verifies "Authorization: Bearer <Firebase ID token>". Handlers must use req.userID,
+// never a user ID sent by the client.
+const makeRequireAuth = (verifyIdToken) => async (req, res, next) => {
   const header = req.headers.authorization || "";
   const [scheme, token] = header.split(" ");
   if (scheme !== "Bearer" || !token) {
     return res.status(401).json({ error: "Authentication required" });
   }
 
+  let decoded;
   try {
-    const decoded = await admin.auth().verifyIdToken(token);
-    req.userID = decoded.uid;
-    next();
-  } catch (err) {
+    decoded = await verifyIdToken(token);
+  } catch {
     return res.status(401).json({ error: "Invalid or expired token" });
   }
+  req.userID = decoded.uid;
+  req.userEmail = decoded.email || null;
+  req.userDisplayName = decoded.name || null;
+  next();
 };
 
-module.exports = requireAuth;
+module.exports = makeRequireAuth;

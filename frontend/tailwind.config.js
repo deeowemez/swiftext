@@ -1,5 +1,5 @@
 /** @type {import('tailwindcss').Config} */
-export const content = ["./src/**/*.{html,js,jsx,tsx,ts}", "./index.html,"];
+export const content = ["./src/**/*.{html,js,jsx,tsx,ts}", "./index.html"];
 
 export const theme = {
   extend: {

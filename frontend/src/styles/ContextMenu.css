@@ -6,7 +6,6 @@
   padding: 8px;
   border-radius: 4px;
   z-index: 1000;
-  font-family: "Roboto", sans-serif;
 }
 
 .context-menu button {
@@ -33,32 +32,5 @@
 }
 
 .context-menu button:last-child:hover {
-  background-color: #ffebee;
-}
-
-.viewport-menu button {
-  display: block;
-  width: 100%;
-  padding: 8px;
-  background-color: #fff;
-  border: none;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 0.3s;
-}
-
-.viewport-menu button:hover {
-  background-color: #f0f0f0;
-}
-
-/* .viewport-menu button:first-child {
-    margin-bottom: 8px;
-  } */
-
-/* .viewport-menu button:last-child {
-    color: #f44336;
-  } */
-
-.viewport-menu button:last-child:hover {
   background-color: #ffebee;
 }
